@@ -34,6 +34,10 @@ Ask-It must fail gracefully. Never leak raw subprocess errors to the IM frontend
 - **Security Violation:** Silent drop or "Access Denied" (403).
 - **Resource Exhaustion:** Queue/Reject logic.
 
+### 3.3 Tooling
+- **Environment:** All development, dependency management, and script execution must be performed within the project's Python virtual environment (`venv`, default in `./venv/`).
+- **Testing:** Use `pytest` for running tests: `./venv/bin/pytest -v`
+
 ## 4. Implementation Priorities (Phase-Based)
 
 ### Phase 1: The Minimal Path (MVP)
