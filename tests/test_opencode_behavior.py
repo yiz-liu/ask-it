@@ -56,3 +56,18 @@ def test_multi_document_synthesis(opencode_server, session_id):
     # Check if the output contains information from both files
     assert "Zurich" in final_text and "NEBULA-X" in final_text
     print("\nSynthesis Output:", final_text)
+
+
+def test_session_coherence(opencode_server, session_id):
+    """Test if opencode can remember context across multiple messages in a session."""
+    # First message: Inject a specific piece of information
+    task1 = "Remember that the secret magic word is 'banana123'."
+    send_agent_message(opencode_server, session_id, task1)
+
+    # Second message: Ask about the injected information
+    task2 = "What is the secret magic word I just told you to remember?"
+    final_text = send_agent_message(opencode_server, session_id, task2)
+
+    # Verify the agent remembers the word
+    assert "banana123" in final_text.lower() or "banana123" in final_text
+    print("\nCoherence Output:", final_text)
