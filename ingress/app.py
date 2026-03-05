@@ -30,10 +30,20 @@ def chat():
         if not user_id or not message:
             return jsonify({"error": "user_id and message are required"}), 400
 
+        # 新用户自动添加逻辑
         if not user_manager.is_authorized(user_id):
-            return jsonify({"error": "Unauthorized user"}), 403
+            if user_manager.can_add_new_user():
+                if user_manager.add_user(user_id):
+                    logger.info(f"Automatically added new user: {user_id}")
+                else:
+                    return jsonify({"error": "Failed to add new user"}), 500
+            else:
+                return (
+                    jsonify({"error": "User limit reached. Maximum 10 users allowed."}),
+                    403,
+                )
 
-        response = opencode_client.send_message(user_id, message)
+        response = opencode_client.send_message(user_id, message, user_manager)
 
         # 验证响应格式
         if isinstance(response, dict) and "error" in response:

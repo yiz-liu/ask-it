@@ -19,6 +19,9 @@ class OpenCodeClient:
         self.timeout = timeout
         self.user_sessions: Dict[str, str] = {}
         self.session_ttl = int(os.getenv("SESSION_TTL", "3600"))  # 1小时默认
+        self.max_conversation_turns = int(
+            os.getenv("MAX_CONVERSATION_TURNS", "5")
+        )  # 默认5轮
         self.lock = threading.Lock()
         self.session_timestamps: Dict[str, float] = {}
         self._cleanup_thread = None
@@ -66,6 +69,21 @@ class OpenCodeClient:
                 expired_users.append(user_id)
 
         for user_id in expired_users:
+            session_id = self.user_sessions.get(user_id)
+            if session_id:
+                try:
+                    response = requests.delete(
+                        f"{self.base_url}/session/{session_id}", timeout=10
+                    )
+                    if response.status_code == 200:
+                        logger.info(
+                            f"Deleted expired session for user {user_id}: {session_id}"
+                        )
+                except Exception as e:
+                    logger.error(
+                        f"Error deleting expired session for user {user_id}: {str(e)}"
+                    )
+            # Always clear local cache regardless of API response
             del self.user_sessions[user_id]
             del self.session_timestamps[user_id]
             logger.info(f"Cleaned up expired session for user {user_id}")
@@ -80,7 +98,40 @@ class OpenCodeClient:
         self._cleanup_thread = threading.Thread(target=cleanup_loop, daemon=True)
         self._cleanup_thread.start()
 
-    def send_message(self, user_id: str, message: str) -> dict:
+    def delete_session(self, user_id: str) -> bool:
+        """Delete session from OpenCode service and clear local cache"""
+        with self.lock:
+            if user_id in self.user_sessions:
+                session_id = self.user_sessions[user_id]
+                if session_id:
+                    try:
+                        response = requests.delete(
+                            f"{self.base_url}/session/{session_id}", timeout=10
+                        )
+                        if response.status_code == 200:
+                            logger.info(
+                                f"Deleted session for user {user_id}: {session_id}"
+                            )
+                        # Clear local cache regardless of API response
+                        del self.user_sessions[user_id]
+                        del self.session_timestamps[user_id]
+                        return True
+                    except Exception as e:
+                        logger.error(
+                            f"Error deleting session for user {user_id}: {str(e)}"
+                        )
+                        # Still clear local cache even if API call fails
+                        del self.user_sessions[user_id]
+                        del self.session_timestamps[user_id]
+                        return False
+                else:
+                    # Session ID is None, just clear local cache
+                    del self.user_sessions[user_id]
+                    del self.session_timestamps[user_id]
+                    return True
+        return False
+
+    def send_message(self, user_id: str, message: str, user_manager=None) -> dict:
         if not self._ensure_server_running():
             return {
                 "error": {
@@ -89,6 +140,21 @@ class OpenCodeClient:
                     "details": {},
                 }
             }
+
+        # 检查对话轮数限制
+        if user_manager:
+            current_turns = user_manager.get_conversation_turns(user_id)
+            if current_turns >= self.max_conversation_turns:
+                # 达到轮数限制，返回提示信息并重置计数器
+                user_manager.reset_conversation_turns(user_id)
+                # 删除当前session
+                self.delete_session(user_id)
+                logger.info(
+                    f"Conversation turn limit reached for user {user_id}, session deleted"
+                )
+                return {
+                    "response": f"本次对话已达到{self.max_conversation_turns}轮限制。下一轮将是新的对话。"
+                }
 
         try:
             session_id = self._get_session_id(user_id)
@@ -109,7 +175,13 @@ class OpenCodeClient:
             )
 
             if response.status_code == 200:
-                return response.json()
+                response_data = response.json()
+
+                # 更新对话轮数统计
+                if user_manager and "error" not in response_data:
+                    user_manager.update_conversation_stats(user_id, session_id)
+
+                return response_data
             else:
                 logger.error(
                     f"OpenCode API error: {response.status_code} - {response.text}"
